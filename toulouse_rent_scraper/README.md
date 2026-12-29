@@ -432,7 +432,8 @@ LeBonCoin utilise DataDome. En cas de challenge détecté, le script attend 3 mi
 
 Le challenge DataDome s'affiche parfois dans une iframe (`geo.captcha-delivery.com`) avec le
 titre « leboncoin.fr » : il est détecté via les frames de la page. La page « Accès temporairement
-restreint » (`t:'bv'` dans le HTML) est un ban d'IP, sans captcha à résoudre : il faut attendre.
+restreint » (`t:'bv'` dans le HTML) est un ban d'IP, sans captcha à résoudre : le script n'attend
+pas, mémorise le blocage et passe au site suivant.
 
 ### Problème : Chrome s'arrête au démarrage (code -5)
 

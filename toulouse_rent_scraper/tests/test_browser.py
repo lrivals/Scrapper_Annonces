@@ -126,6 +126,53 @@ class TestAntibot:
                 MagicMock(), timeout_seconds=0.01, is_blocked=lambda p: True, poll_seconds=0
             )
 
+    REFUSAL = "https://geo.captcha-delivery.com/captcha/?initialCid=abc&t=bv&s=2089"
+    CAPTCHA = "https://geo.captcha-delivery.com/captcha/?initialCid=abc&t=fe&s=2089"
+
+    def test_refusal_and_captcha_told_apart(self):
+        assert antibot.is_page_refused(_page(frames=(self.REFUSAL,)))
+        assert antibot.is_page_refused(_page(url=self.REFUSAL))
+        assert not antibot.is_page_refused(_page(frames=(self.CAPTCHA,)))
+        # un captcha présent l'emporte sur le texte et sur un refus
+        assert not antibot.is_page_refused(_page(text="Accès temporairement restreint", frames=(self.CAPTCHA,)))
+        assert not antibot.is_page_refused(_page(frames=(self.REFUSAL, self.CAPTCHA)))
+
+    def test_refusal_read_in_the_html(self):
+        # adresse échappée de l'iframe, puis script seul (iframe pas encore posée)
+        for kind, refused in (("bv", True), ("fe", False)):
+            page = _page()
+            page.content.return_value = f'<iframe src="https://geo.captcha-delivery.com/captcha/?cid=a&amp;t={kind}&amp;s=1">'
+            assert antibot.is_page_refused(page) is refused
+            page.content.return_value = f"<script>var dd={{'rt':'c','t':'{kind}','host':'geo.captcha-delivery.com'}}</script>"
+            assert antibot.is_page_refused(page) is refused
+
+    def test_refusal_by_text_only_without_captcha(self):
+        assert antibot.is_page_refused(_page(text="Accès temporairement restreint"))
+        # texte commun au refus et au captcha : dans le doute, on attend
+        assert not antibot.is_page_refused(_page(text="Quelque chose dans le comportement du navigateur"))
+
+    def test_normal_page_is_not_refused(self):
+        assert not antibot.is_page_refused(_page())
+        page = _page()
+        page.content.return_value = "<script>x={'t':'bv'}</script>"  # sans DataDome, ce code ne veut rien dire
+        assert not antibot.is_page_refused(page)
+
+    def test_wait_returns_at_once_on_refusal(self):
+        callback = MagicMock()
+        with patch("scrapers.antibot.time.sleep") as sleep:
+            assert not antibot.wait_for_challenge(_page(frames=(self.REFUSAL,)), on_challenge=callback)
+        sleep.assert_not_called()
+        callback.assert_not_called()  # pas de notification « captcha à résoudre »
+
+    def test_wait_stops_when_the_captcha_becomes_a_refusal(self):
+        page = _page(frames=(self.CAPTCHA,))
+
+        def refuse(_):
+            page.frames = [MagicMock(url=self.REFUSAL)]
+        with patch("scrapers.antibot.time.sleep", side_effect=refuse) as sleep:
+            assert not antibot.wait_for_challenge(page, timeout_seconds=60)
+        assert sleep.call_count == 1
+
     def test_wait_not_blocked_returns_immediately(self):
         callback = MagicMock()
         assert antibot.wait_for_challenge(MagicMock(), is_blocked=lambda p: False, on_challenge=callback)
