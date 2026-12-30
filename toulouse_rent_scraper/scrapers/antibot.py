@@ -4,7 +4,9 @@
 # de résolution manuelle dans la fenêtre Chrome.
 # =========================
 
+import html
 import json
+import re
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -29,6 +31,13 @@ CHALLENGE_MARKERS = [
     "vérifiez que vous êtes humain",
     "verify you are human",
 ]
+
+# DataDome donne le type de sa page dans l'adresse de son iframe (`...captcha/?...&t=bv`) et dans
+# son script (`'t':'bv'`) : « bv » = accès refusé, rien à résoudre ; « fe » = captcha.
+DATADOME_FRAME_TYPE = re.compile(r"captcha-delivery\.com/[^\s\"'<>]*[?&]t=(\w+)")
+DATADOME_SCRIPT_TYPE = re.compile(r"""['"]t['"]\s*:\s*['"](\w+)['"]""")
+REFUSAL_TYPE = "bv"
+REFUSAL_TEXT = "accès temporairement restreint"
 
 BLOCK_TITLES = ["accès restreint", "blocked", "captcha", "restricted", "just a moment"]
 
@@ -79,6 +88,34 @@ def is_page_blocked(
     return False
 
 
+def is_page_refused(page) -> bool:
+    """
+    True si la page est un refus d'accès DataDome, sans captcha à résoudre : attendre ne sert à rien.
+    Dans le doute (type illisible, captcha présent), False : on laisse le temps de résoudre.
+    """
+    def read(getter) -> str:
+        try:
+            value = getter()
+        except Exception:
+            return ""
+        return value if isinstance(value, str) else ""
+
+    try:
+        frames = [f for f in page.frames if "captcha-delivery.com" in read(lambda: f.url)]
+    except Exception:
+        frames = []
+    source = html.unescape(read(page.content))
+    addresses = [read(lambda: page.url), *(read(lambda: f.url) for f in frames), source]
+    types = {t for a in addresses for t in DATADOME_FRAME_TYPE.findall(a)}
+    if not types and "captcha-delivery.com" in source:
+        types = set(DATADOME_SCRIPT_TYPE.findall(source))
+    if types:
+        return types == {REFUSAL_TYPE}
+
+    texts = [read(lambda: page.inner_text("body")), *(read(lambda: f.inner_text("body")) for f in frames)]
+    return any(REFUSAL_TEXT in t.lower() for t in texts)
+
+
 def wait_for_challenge(
     page,
     timeout_seconds: int = 180,
@@ -89,12 +126,16 @@ def wait_for_challenge(
 ) -> bool:
     """
     Attend la résolution manuelle d'un challenge. Retourne True si résolu (ou s'il n'y en avait pas).
+    Page de refus (voir is_page_refused), dès le début ou pendant l'attente : False tout de suite.
     `is_blocked(page)` : détecteur (défaut : is_page_blocked).
     `on_challenge()` : appelé une fois au début de l'attente (ex. notification, Sprint 13).
     """
     is_blocked = is_blocked or is_page_blocked
     if not is_blocked(page):
         return True
+    if is_page_refused(page):
+        logger.error("Acces refuse par le site (aucun captcha a resoudre) : on n'attend pas")
+        return False
 
     logger.warning("=" * 60)
     logger.warning("CHALLENGE ANTI-BOT DETECTE !")
@@ -118,6 +159,9 @@ def wait_for_challenge(
                 return True
         except Exception:
             continue
+        if is_page_refused(page):
+            logger.error("Acces refuse par le site pendant l'attente : on arrete d'attendre")
+            return False
         now = time.monotonic()
         if now - last_log >= log_every_seconds:
             last_log = now

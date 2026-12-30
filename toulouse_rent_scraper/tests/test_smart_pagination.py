@@ -94,7 +94,7 @@ class DatedFakeScraper(FakeScraper):
     """Page 1 : annonce du jour ; pages suivantes : annonces anciennes."""
 
     def extract_annonce(self, card):
-        day = "2026-11-18" if card.title == "Annonce 2" else "2026-10-01"
+        day = datetime.now().date().isoformat() if card.title == "Annonce 2" else "2026-10-01"
         return {"title": card.title, "url": card.url, "details": {"published_at": day}}
 
 

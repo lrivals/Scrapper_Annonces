@@ -124,6 +124,17 @@ def test_scraper_challenge_timeout_and_notification():
     assert antibot.recently_blocked("LeBonCoin")
 
 
+def test_refusal_recorded_without_waiting():
+    from scrapers.leboncoin import LeBonCoinScraper
+    page = MagicMock(url="https://www.leboncoin.fr/recherche")
+    page.frames = [MagicMock(url="https://geo.captcha-delivery.com/captcha/?cid=a&t=bv")]
+    with patch("scrapers.antibot.time.sleep") as sleep, patch("notify.notify_captcha") as captcha:
+        assert LeBonCoinScraper(unattended=True).wait_for_challenge(page) is False
+    sleep.assert_not_called()
+    captcha.assert_not_called()
+    assert antibot.recently_blocked("LeBonCoin")
+
+
 def test_ui_reports_external_run(temp_db):
     from storage.sqlite import init_db
     from ui import app
